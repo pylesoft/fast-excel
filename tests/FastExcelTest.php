@@ -570,6 +570,7 @@ class FastExcelTest extends TestCase
             'plain' => 'a',
             'column' => 'b',
             'cell' => Cell::fromValue('c', new Style(fontItalic: true)),
+            'small' => Cell::fromValue('d', new Style(fontSize: 11, fontName: 'Calibri')),
         ]])))
             ->headerStyle(new Style(fontBold: true))
             ->rowsStyle(new Style(fontSize: 15, shouldWrapText: false))
@@ -590,6 +591,9 @@ class FastExcelTest extends TestCase
 
         $cell = $this->cellFormat($file, 'C2');
         $this->assertSame(['Calibri', '15', false, true], $cell['font']);
+
+        $small = $this->cellFormat($file, 'D2');
+        $this->assertSame(['Calibri', '11', false, false], $small['font']);
 
         unlink($file);
     }
