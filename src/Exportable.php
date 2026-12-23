@@ -16,6 +16,7 @@ use OpenSpout\Writer\XLSX\Entity\SheetView;
 use OpenSpout\Writer\XLSX\Options as XlsxOptions;
 use OpenSpout\Writer\XLSX\Writer;
 use Traversable;
+use WeakMap;
 
 /**
  * Trait Exportable.
@@ -38,6 +39,21 @@ trait Exportable
 
     /** @var Style[] */
     private $column_styles = [];
+
+    /**
+     * The writer's own default style: every font, wrap or alignment that a
+     * given style leaves at its default comes from here.
+     *
+     * @var Style
+     */
+    private $fallback_style;
+
+    /**
+     * Merged styles of the export in progress, by cell style then row style.
+     *
+     * @var WeakMap<Style, WeakMap<Style, Style>>
+     */
+    private $merged_styles;
 
     /** @var bool */
     private $string_values = false;
@@ -283,9 +299,7 @@ trait Exportable
         $this->auto_size_widths = [];
 
         if ($this->right_to_left && $writer instanceof Writer) {
-            $sheetView = new SheetView();
-            $sheetView->setRightToLeft(true);
-            $writer->getCurrentSheet()->setSheetView($sheetView);
+            $writer->getCurrentSheet()->setSheetView(new SheetView(rightToLeft: true));
         }
 
         // It can export one sheet (Collection) or N sheets (SheetCollection)
@@ -311,9 +325,7 @@ trait Exportable
                 $writer->addNewSheetAndMakeItCurrent();
             }
             if ($this->right_to_left && $writer instanceof Writer) {
-                $sheetView = new SheetView();
-                $sheetView->setRightToLeft(true);
-                $writer->getCurrentSheet()->setSheetView($sheetView);
+                $writer->getCurrentSheet()->setSheetView(new SheetView(rightToLeft: true));
             }
         }
         $writer->close();
@@ -330,6 +342,9 @@ trait Exportable
         };
 
         $this->setOptions($options);
+
+        $this->fallback_style = $options instanceof AbstractOptions ? $options->FALLBACK_STYLE : new Style();
+        $this->merged_styles = new WeakMap();
 
         if (is_callable($this->writer_configurator ?? null)) {
             $writer = call_user_func($this->writer_configurator, $options, $extension);
@@ -429,11 +444,8 @@ trait Exportable
                 // keys so numeric style indexes work with associative rows.
                 $this->writeRow($writer, $this->createRow(array_values($values), $this->rows_style, $this->column_styles));
             } elseif ($this->rowHasCell($values)) {
-                // Row::fromValues() cannot accept Cell instances; build the row
-                // manually so pre-built cells are written through as-is. We
-                // already know it has a cell, so call the builder directly
-                // instead of createRow() to avoid a second rowHasCell() scan.
-                $this->writeRow($writer, $this->buildRowFromCells(array_values($values)));
+                // Row::fromValues() cannot accept Cell instances.
+                $this->writeRow($writer, $this->createRow($values));
             } else {
                 $this->writeRow($writer, Row::fromValues($values));
             }
@@ -635,38 +647,21 @@ trait Exportable
     }
 
     /**
-     * Create openspout row from values with optional row and cell styling.
+     * Build a Row cell by cell. OpenSpout 5 only styles cells, so the row style
+     * is merged into each of them; what a cell or column style sets wins over
+     * it. Pre-built Cell values keep their type. With escapeFormulas() enabled,
+     * string scalars become StringCell so a leading "=" can never be turned
+     * into a live formula.
      *
      * @SuppressWarnings(PHPMD.StaticAccess)
      */
     private function createRow(array $values = [], ?Style $rows_style = null, array $column_styles = []): Row
     {
-        // Fast path: no pre-built cells and no escaping, let OpenSpout build
-        // the cells from the scalar values.
-        if (!$this->escape_formulas && !$this->rowHasCell($values)) {
-            return Row::fromValuesWithStyles($values, $rows_style, $column_styles);
-        }
-
-        return $this->buildRowFromCells($values, $rows_style, $column_styles);
-    }
-
-    /**
-     * Build a Row cell by cell: pre-built Cell values are used as-is, and the
-     * remaining scalars are converted while preserving any per-column style.
-     * With escapeFormulas() enabled, string scalars become StringCell so a
-     * leading "=" can never be turned into a live formula.
-     * Row::fromValuesWithStyles() cannot be used here because it calls
-     * Cell::fromValue() on every value.
-     *
-     * @SuppressWarnings(PHPMD.StaticAccess)
-     */
-    private function buildRowFromCells(array $values, ?Style $rows_style = null, array $column_styles = []): Row
-    {
         $cells = [];
         foreach ($values as $key => $value) {
-            $style = $column_styles[$key] ?? null;
+            $style = $this->mergeStyles($value instanceof Cell ? $value->style : ($column_styles[$key] ?? null), $rows_style);
             if ($value instanceof Cell) {
-                $cells[] = $value;
+                $cells[] = $style === null ? $value : $value->withStyle($style);
             } elseif ($this->escape_formulas && is_string($value)) {
                 $cells[] = new StringCell($value, $style);
             } else {
@@ -674,7 +669,42 @@ trait Exportable
             }
         }
 
-        return new Row($cells, $rows_style);
+        return new Row($cells);
+    }
+
+    /**
+     * Lay a cell style over a row style over the writer's default style. A
+     * property still at its Style default counts as not set, so a bold header
+     * keeps the workbook font. Null when there is nothing to apply.
+     */
+    private function mergeStyles(?Style $cell_style, ?Style $row_style): ?Style
+    {
+        $top = $cell_style ?? $row_style;
+        if ($top === null) {
+            return null;
+        }
+        $base = $row_style ?? $top;
+
+        $this->merged_styles[$top] ??= new WeakMap();
+
+        return $this->merged_styles[$top][$base] ??= $this->layerStyles($this->fallback_style, $base, $top);
+    }
+
+    private function layerStyles(Style ...$styles): Style
+    {
+        $defaults = get_object_vars(new Style());
+        unset($defaults['shouldApplyFont']); // computed by Style itself
+        $merged = $defaults;
+
+        foreach ($styles as $style) {
+            foreach ($defaults as $property => $default) {
+                if ($style->$property !== $default) {
+                    $merged[$property] = $style->$property;
+                }
+            }
+        }
+
+        return new Style(...$merged);
     }
 
     /**
@@ -713,22 +743,16 @@ trait Exportable
      */
     private function measureRow(Row $row): void
     {
-        $row_style = $row->getStyle();
-
-        foreach ($row->getCells() as $index => $cell) {
-            $cell_style = $cell->getStyle();
+        foreach ($row->cells as $index => $cell) {
+            $style = $cell->style ?? $this->fallback_style;
 
             // Excel's AutoFit leaves wrapped columns alone and grows the row
             // height instead; do the same rather than undoing the wrap.
-            if ($cell_style->shouldWrapText() || $row_style->shouldWrapText()) {
+            if ($style->shouldWrapText) {
                 continue;
             }
 
-            // A cell only carries a font of its own when one was set on it;
-            // otherwise the row's font applies, which is where headerStyle()
-            // and rowsStyle() land.
-            $font = $cell_style->shouldApplyFont() ? $cell_style : $row_style;
-            $width = $this->cellDisplayLength($cell) * $this->fontScale($font);
+            $width = $this->cellDisplayLength($cell) * $this->fontScale($style);
 
             if ($width > ($this->auto_size_widths[$index] ?? 0.0)) {
                 $this->auto_size_widths[$index] = $width;
@@ -743,13 +767,7 @@ trait Exportable
      */
     private function fontScale(Style $style): float
     {
-        $scale = $style->isFontBold() ? 1.08 : 1.0;
-
-        if ($style->hasSetFontSize() && $style->getFontSize() > 0) {
-            $scale *= $style->getFontSize() / XlsxOptions::DEFAULT_FONT_SIZE;
-        }
-
-        return $scale;
+        return ($style->fontBold ? 1.08 : 1.0) * $style->fontSize / XlsxOptions::DEFAULT_FONT_SIZE;
     }
 
     /**

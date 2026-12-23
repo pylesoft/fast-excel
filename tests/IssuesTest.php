@@ -497,7 +497,7 @@ class IssuesTest extends TestCase
         foreach ($reader->getSheetIterator() as $sheet) {
             $rows = [];
             foreach ($sheet->getRowIterator() as $row) {
-                $rows[] = array_map(fn ($cell) => $cell->getValue(), $row->getCells());
+                $rows[] = array_map(fn ($cell) => $cell->getValue(), $row->cells);
             }
             $sheets[$sheet->getName()] = $rows;
         }
@@ -583,7 +583,7 @@ class IssuesTest extends TestCase
     /**
      * Issue #420: exporting a sheet with right-to-left content (e.g. Arabic)
      * had no way to set the sheet's reading direction. openspout's
-     * SheetView already supports this via setRightToLeft(); rightToLeft()
+     * SheetView already supports this via its rightToLeft argument; rightToLeft()
      * exposes it, applied once the writer is opened (the sheet does not exist
      * yet inside configureWriterUsing()).
      *
@@ -889,7 +889,7 @@ class IssuesTest extends TestCase
 
         (new FastExcel(collect([['c' => str_repeat('y', 80)]])))
             ->withoutHeaders()
-            ->rowsStyle((new Style())->setShouldWrapText())
+            ->rowsStyle(new Style(shouldWrapText: true))
             ->autoSizeColumns()
             ->export($file);
 
