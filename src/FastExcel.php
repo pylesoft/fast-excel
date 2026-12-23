@@ -351,7 +351,11 @@ class FastExcel
     }
 
     /**
-     * Configure the underlying Spout Reader options using a callback.
+     * Configure the underlying Spout options using a callback.
+     *
+     * Column widths, merged cells and validations can be set on the options it
+     * receives. Everything else is read-only since OpenSpout 5: return a new
+     * options object of the same class to replace them.
      *
      * @param callable|null $callback
      *
@@ -376,22 +380,26 @@ class FastExcel
      */
     protected function setOptions(&$options)
     {
-        if ($options instanceof CsvReaderOptions || $options instanceof CsvWriterOptions) {
-            $options->FIELD_DELIMITER = $this->csv_configuration['delimiter'];
-            $options->FIELD_ENCLOSURE = $this->csv_configuration['enclosure'];
-            if ($options instanceof CsvReaderOptions) {
-                $options->ENCODING = $this->csv_configuration['encoding'];
-            }
-            if ($options instanceof CsvWriterOptions) {
-                $options->SHOULD_ADD_BOM = $this->csv_configuration['bom'];
-            }
+        if ($options instanceof CsvReaderOptions) {
+            $options = new CsvReaderOptions(
+                FIELD_DELIMITER: $this->csv_configuration['delimiter'],
+                FIELD_ENCLOSURE: $this->csv_configuration['enclosure'],
+                ENCODING: $this->csv_configuration['encoding'],
+            );
+        } elseif ($options instanceof CsvWriterOptions) {
+            $options = new CsvWriterOptions(
+                FIELD_DELIMITER: $this->csv_configuration['delimiter'],
+                FIELD_ENCLOSURE: $this->csv_configuration['enclosure'],
+                SHOULD_ADD_BOM: $this->csv_configuration['bom'],
+            );
         }
 
         if (is_callable($this->options_configurator)) {
-            call_user_func(
-                $this->options_configurator,
-                $options
-            );
+            $configured = call_user_func($this->options_configurator, $options);
+
+            if ($configured instanceof $options) {
+                $options = $configured;
+            }
         }
     }
 }

@@ -16,8 +16,11 @@ See [benchmarks](#benchmarks) below.
 Install via composer:
 
 ```
-composer require rap2hpoutre/fast-excel
+composer require pylesoft/fast-excel
 ```
+
+This is Pylesoft's fork of [rap2hpoutre/fast-excel](https://github.com/rap2hpoutre/fast-excel) for
+OpenSpout 5 and PHP 8.4. It keeps the `Rap2hpoutre\FastExcel` namespace and replaces the original package.
 
 Export a Model to `.xlsx` file:
 
@@ -363,18 +366,23 @@ Add header and rows style with `headerStyle` and `rowsStyle` methods.
 ```php
 use OpenSpout\Common\Entity\Style\Style;
 
-$header_style = (new Style())->setFontBold();
+$header_style = new Style(fontBold: true);
 
-$rows_style = (new Style())
-    ->setFontSize(15)
-    ->setShouldWrapText()
-    ->setBackgroundColor("EDEDED");
+$rows_style = new Style(
+    fontSize: 15,
+    shouldWrapText: true,
+    backgroundColor: 'EDEDED',
+);
 
 return (new FastExcel($list))
     ->headerStyle($header_style)
     ->rowsStyle($rows_style)
     ->download('file.xlsx');
 ```
+
+A column or cell style is merged over the row style, and the row style over the
+workbook's default style (Calibri 12). A property left at its OpenSpout default
+counts as not set, so asking for exactly Arial, size 11 or black has no effect.
 
 You can also style each header column individually with `setHeaderColumnStyles`
 (the header-row counterpart of `setColumnStyles`). Keys are the zero-based
@@ -386,8 +394,8 @@ use OpenSpout\Common\Entity\Style\Style;
 
 return (new FastExcel($list))
     ->setHeaderColumnStyles([
-        0 => (new Style())->setBackgroundColor(Color::YELLOW),
-        1 => (new Style())->setFontColor(Color::BLUE),
+        0 => new Style(backgroundColor: Color::YELLOW),
+        1 => new Style(fontColor: Color::BLUE),
     ])
     ->download('file.xlsx');
 ```
@@ -433,6 +441,13 @@ can export either format, guard the call:
 })
 ```
 
+Every other option is read-only in OpenSpout 5. To change one, return a new
+options object of the same class:
+
+```php
+->configureOptionsUsing(fn ($options) => new \OpenSpout\Writer\XLSX\Options(DEFAULT_COLUMN_WIDTH: 24))
+```
+
 ### Auto-size column widths
 
 `autoSizeColumns()` sizes every column to fit its widest value, so you do not
@@ -466,7 +481,7 @@ A few things worth knowing:
   workbook rather than the sheet (and in points, not characters) and `csv` has
   no widths at all, so both are left untouched instead of being given a
   meaningless width.
-- **Wrapped columns are left alone.** A column styled with `setShouldWrapText()`
+- **Wrapped columns are left alone.** A column styled with `shouldWrapText: true`
   keeps its width, the same way Excel's AutoFit grows the row height instead.
 - Empty columns keep Excel's default width.
 
@@ -526,7 +541,7 @@ use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Style\Style;
 
 $users = collect([
-    ['name' => 'John', 'note' => Cell::fromValue('paid', (new Style())->setFontBold())],
+    ['name' => 'John', 'note' => Cell::fromValue('paid', new Style(fontBold: true))],
     ['name' => 'Jane', 'note' => 'pending'],
 ]);
 

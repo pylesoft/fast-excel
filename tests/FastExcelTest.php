@@ -32,7 +32,7 @@ class FastExcelTest extends TestCase
         $file = __DIR__.'/test-dates-export.xlsx';
         (new FastExcel(clone $collection))
             ->setColumnStyles([
-                0 => (new Style())->setFormat('mm/dd/yyyy'),
+                0 => new Style(format: 'mm/dd/yyyy'),
             ])
             ->export($file);
 
@@ -85,7 +85,7 @@ class FastExcelTest extends TestCase
         $file = __DIR__.'/test-cell-instances-styled.xlsx';
         (new FastExcel(clone $collection))
             ->setColumnStyles([
-                1 => (new Style())->setFontBold(),
+                1 => new Style(fontBold: true),
             ])
             ->export($file);
 
@@ -514,12 +514,13 @@ class FastExcelTest extends TestCase
     {
         $original_collection = $this->collection();
 
-        $style = new Style();
-        $style->setFontBold();
-        $style->setFontSize(15);
-        $style->setFontColor(Color::BLUE);
-        $style->setShouldWrapText();
-        $style->setBackgroundColor(Color::YELLOW);
+        $style = new Style(
+            fontBold: true,
+            fontSize: 15,
+            fontColor: Color::BLUE,
+            shouldWrapText: true,
+            backgroundColor: Color::YELLOW
+        );
         $file = __DIR__.'/test-header-style.xlsx';
         (new FastExcel(clone $original_collection))
             ->headerStyle($style)
@@ -546,8 +547,8 @@ class FastExcelTest extends TestCase
         $file = __DIR__.'/test-header-column-styles.xlsx';
         (new FastExcel(clone $original_collection))
             ->setHeaderColumnStyles([
-                0 => (new Style())->setBackgroundColor(Color::YELLOW),
-                1 => (new Style())->setFontColor(Color::BLUE),
+                0 => new Style(backgroundColor: Color::YELLOW),
+                1 => new Style(fontColor: Color::BLUE),
             ])
             ->export($file);
 
@@ -556,6 +557,68 @@ class FastExcelTest extends TestCase
         $this->assertEquals($original_collection, (new FastExcel())->import($file));
 
         unlink($file);
+    }
+
+    /**
+     * OpenSpout 5 has no row style and falls back to Arial 11 for any styled
+     * cell, so row, column and cell styles are merged over the workbook font.
+     */
+    public function testStylesAreMergedOverTheWorkbookFont()
+    {
+        $file = __DIR__.'/test-merged-styles.xlsx';
+        (new FastExcel(collect([[
+            'plain' => 'a',
+            'column' => 'b',
+            'cell' => Cell::fromValue('c', new Style(fontItalic: true)),
+        ]])))
+            ->headerStyle(new Style(fontBold: true))
+            ->rowsStyle(new Style(fontSize: 15, shouldWrapText: false))
+            ->setColumnStyles([1 => new Style(backgroundColor: Color::YELLOW, shouldWrapText: true)])
+            ->export($file);
+
+        $header = $this->cellFormat($file, 'A1');
+        $this->assertSame(['Calibri', '12', true, false], $header['font']);
+
+        $plain = $this->cellFormat($file, 'A2');
+        $this->assertSame(['Calibri', '15', false, false], $plain['font']);
+        $this->assertSame('0', $plain['wrap']);
+
+        $column = $this->cellFormat($file, 'B2');
+        $this->assertSame(['Calibri', '15', false, false], $column['font']);
+        $this->assertSame('1', $column['wrap']);
+        $this->assertSame('FFFF00', $column['fill']);
+
+        $cell = $this->cellFormat($file, 'C2');
+        $this->assertSame(['Calibri', '15', false, true], $cell['font']);
+
+        unlink($file);
+    }
+
+    /** Resolve the format that Excel applies to one cell of the first sheet. */
+    private function cellFormat(string $file, string $reference): array
+    {
+        $zip = new \ZipArchive();
+        $zip->open($file);
+        $sheet = simplexml_load_string($zip->getFromName('xl/worksheets/sheet1.xml'));
+        $styles = simplexml_load_string($zip->getFromName('xl/styles.xml'));
+        $zip->close();
+
+        foreach ($sheet->sheetData->row as $row) {
+            foreach ($row->c as $cell) {
+                if ((string) $cell['r'] === $reference) {
+                    $format = $styles->cellXfs->xf[(int) $cell['s']];
+                    $font = $styles->fonts->font[(int) $format['fontId']];
+
+                    return [
+                        'font' => [(string) $font->name['val'], (string) $font->sz['val'], isset($font->b), isset($font->i)],
+                        'wrap' => (string) $format->alignment['wrapText'],
+                        'fill' => (string) $styles->fills->fill[(int) $format['fillId']]->patternFill->fgColor['rgb'],
+                    ];
+                }
+            }
+        }
+
+        $this->fail("Cell $reference was not written.");
     }
 
     /**
@@ -621,7 +684,7 @@ class FastExcelTest extends TestCase
         $collection = (new FastExcel())
             ->configureOptionsUsing(function ($options) {
                 if ($options instanceof Options) {
-                    $options->SHOULD_FORMAT_DATES = true;
+                    return new Options(SHOULD_FORMAT_DATES: true);
                 }
             })
             ->import(__DIR__.'/test-dates.xlsx');
@@ -1000,14 +1063,13 @@ class FastExcelTest extends TestCase
     private function createFileWithFormattedEmptyColumns($empty_columns = 3)
     {
         $file = $this->tempXlsx('formatted-empty');
-        $styles = array_fill(2, $empty_columns, (new Style())->setBackgroundColor(Color::YELLOW));
+        $styles = array_fill(2, $empty_columns, new Style(backgroundColor: Color::YELLOW));
 
         $writer = new \OpenSpout\Writer\XLSX\Writer();
         $writer->openToFile($file);
         foreach ([['col1', 'col2'], ['row1 col1', 'row1 col2'], ['row2 col1', 'row2 col2']] as $values) {
             $writer->addRow(\OpenSpout\Common\Entity\Row::fromValuesWithStyles(
                 array_merge($values, array_fill(2, $empty_columns, '')),
-                null,
                 $styles
             ));
         }
@@ -1029,7 +1091,7 @@ class FastExcelTest extends TestCase
     {
         $file = $this->tempXlsx('middle-empty');
         $emptyColumns = 5;
-        $styles = array_fill(2, $emptyColumns, (new Style())->setBackgroundColor(Color::YELLOW));
+        $styles = array_fill(2, $emptyColumns, new Style(backgroundColor: Color::YELLOW));
 
         $writer = new \OpenSpout\Writer\XLSX\Writer();
         $writer->openToFile($file);
@@ -1039,7 +1101,7 @@ class FastExcelTest extends TestCase
             ['row2 col1', 'row2 col2', '', '', '', '', '', 'h2'],
         ];
         foreach ($rows as $values) {
-            $writer->addRow(\OpenSpout\Common\Entity\Row::fromValuesWithStyles($values, null, $styles));
+            $writer->addRow(\OpenSpout\Common\Entity\Row::fromValuesWithStyles($values, $styles));
         }
         $writer->close();
 
