@@ -675,7 +675,9 @@ trait Exportable
     /**
      * Lay a cell style over a row style over the writer's default style. A
      * property still at its Style default counts as not set, so a bold header
-     * keeps the workbook font. Null when there is nothing to apply.
+     * keeps the workbook font. A style that names a font also decides its size,
+     * the only way to ask for size 11, OpenSpout's default. Null when there is
+     * nothing to apply.
      */
     private function mergeStyles(?Style $cell_style, ?Style $row_style): ?Style
     {
@@ -698,7 +700,8 @@ trait Exportable
 
         foreach ($styles as $style) {
             foreach ($defaults as $property => $default) {
-                if ($style->$property !== $default) {
+                $names_font = $property === 'fontSize' && $style->fontName !== $defaults['fontName'];
+                if ($style->$property !== $default || $names_font) {
                     $merged[$property] = $style->$property;
                 }
             }

@@ -382,7 +382,8 @@ return (new FastExcel($list))
 
 A column or cell style is merged over the row style, and the row style over the
 workbook's default style (Calibri 12). A property left at its OpenSpout default
-counts as not set, so asking for exactly Arial, size 11 or black has no effect.
+counts as not set, so asking for exactly Arial or black has no effect. For size
+11, name the font too: `new Style(fontSize: 11, fontName: 'Calibri')`.
 
 You can also style each header column individually with `setHeaderColumnStyles`
 (the header-row counterpart of `setColumnStyles`). Keys are the zero-based
